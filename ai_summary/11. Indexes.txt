@@ -1,0 +1,1767 @@
+# **PostgreSQL – indeksy od podstaw do poziomu eksperckiego**
+
+Przeanalizowałem cały załączony rozdział **Chapter 11. Indexes**, obejmujący wszystkie 12 podrozdziałów. Poniżej przedstawiam go jako materiał do nauki, a nie zwykłe streszczenie dokumentacji.
+
+Skupimy się na mechanizmach wewnętrznych, składni SQL, zachowaniu query plannera, praktycznych zastosowaniach oraz pułapkach. Tam, gdzie rozszerzam materiał o wiedzę techniczną spoza rozdziału, robię to w celu wyjaśnienia mechanizmu.
+
+## **Mapa wiedzy**
+
+| Rozdział | Temat                               | Priorytet nauki |
+| -------- | ----------------------------------- | --------------- |
+| 11.1     | Podstawy działania indeksów         | Bardzo wysoki   |
+| 11.2     | Typy indeksów                       | Bardzo wysoki   |
+| 11.3     | Multicolumn indexes                 | Bardzo wysoki   |
+| 11.4     | Indeksy i ORDER BY                  | Wysoki          |
+| 11.5     | Bitmap Scan – łączenie indeksów     | Wysoki          |
+| 11.6     | Unique indexes                      | Wysoki          |
+| 11.7     | Expression indexes                  | Wysoki          |
+| 11.8     | Partial indexes                     | Bardzo wysoki   |
+| 11.9     | Index-only scans i covering indexes | Bardzo wysoki   |
+| 11.10    | Operator classes i families         | Zaawansowany    |
+| 11.11    | Collations                          | Zaawansowany    |
+| 11.12    | Analiza wykorzystania indeksów      | Bardzo wysoki   |
+
+# **1. Jak naprawdę działa indeks?**
+
+Indeks jest osobną strukturą danych przechowywaną niezależnie od właściwej tabeli. W PostgreSQL główny obszar danych tabeli nazywamy **heap**.
+
+Załóżmy, że mamy milion użytkowników:
+
+```
+SELECT * FROM users WHERE id = 42;
+```
+
+### **Bez indeksu – Sequential Scan**
+
+PostgreSQL odczytuje tabelę i sprawdza warunek dla kolejnych wierszy.
+
+### **Z indeksem – Index Scan**
+
+PostgreSQL nawiguje po indeksie, znajduje lokalizację wiersza i pobiera właściwe dane.
+
+### **Podstawowa składnia**
+
+```
+CREATE INDEX idx_users_email ON users (email);
+
+DROP INDEX idx_users_email;
+```
+
+PostgreSQL sam aktualizuje indeks podczas modyfikacji danych i sam decyduje, czy wykorzystać go w zapytaniu.
+
+Indeksy przyspieszają nie tylko `SELECT`, ale również wyszukiwanie wierszy dla `UPDATE`, `DELETE` oraz `JOIN`.
+
+### **Czym jest TID?**
+
+TID (Tuple Identifier) to fizyczny identyfikator wersji wiersza. Składa się z numeru bloku i pozycji elementu w bloku.
+
+```
+SELECT ctid, id, email FROM users;
+```
+
+Przykładowy wynik:
+
+| ctid   | id | email             |
+| ------ | -- | ----------------- |
+| (0,1)  | 1  | adam\@example.com |
+| (0,2)  | 2  | anna\@example.com |
+| (15,7) | 42 | jan\@example.com  |
+
+`(15,7)` oznacza blok numer 15 i pozycję numer 7. Nie jest to trwały identyfikator biznesowy – może się zmienić podczas aktualizacji wiersza.
+
+### **Dlaczego nie indeksować wszystkiego?**
+
+| Operacja | Wpływ indeksu                                      |
+| -------- | -------------------------------------------------- |
+| SELECT   | Może przyspieszyć                                  |
+| INSERT   | Dodatkowy koszt utrzymania indeksu                 |
+| UPDATE   | Możliwy dodatkowy koszt i ograniczenie HOT updates |
+| DELETE   | Dodatkowy koszt późniejszego czyszczenia           |
+| Dysk     | Większe zużycie                                    |
+| Cache    | Większe zapotrzebowanie na pamięć                  |
+
+Na produkcji często wykorzystuje się:
+
+```
+CREATE INDEX CONCURRENTLY idx_users_email
+ON users (email);
+```
+
+Zwykły `CREATE INDEX` pozwala na odczyty, ale blokuje zapisy podczas budowania indeksu. `CONCURRENTLY` pozwala kontynuować zapisy, kosztem bardziej złożonego i zwykle dłuższego procesu budowania. Nie można go uruchamiać wewnątrz zwykłego bloku transakcji.
+
+**Zapamiętaj:** istnienie indeksu nie oznacza, że PostgreSQL musi go użyć.&#x20;
+
+Wklejony tekst(5).txt
+
+
+
+# **2. Typy indeksów (Index Access Methods)**
+
+PostgreSQL oferuje kilka różnych mechanizmów indeksowania. Nie każdy indeks jest drzewem B-tree.
+
+| Typ     | Mechanizm                        | Główne zastosowanie                        |
+| ------- | -------------------------------- | ------------------------------------------ |
+| B-tree  | Uporządkowane drzewo             | Równość, zakresy, sortowanie               |
+| Hash    | Kody hashujące                   | Równość                                    |
+| GIN     | Indeks odwrócony                 | JSONB, tablice, full-text search           |
+| GiST    | Uogólnione drzewo wyszukiwania   | Geometria, zakresy, odległości             |
+| SP-GiST | Podział przestrzeni wyszukiwania | Punkty, tries, quadtrees                   |
+| BRIN    | Podsumowania bloków              | Ogromne tabele, dane czasowe               |
+| Bloom   | Sygnatury bitowe                 | Kombinacje warunków równości, rozszerzenie |
+
+## **2.1. B-tree**
+
+Najważniejszy i domyślny typ indeksu.
+
+```
+CREATE INDEX idx_users_age ON users (age);
+
+-- Równoważna składnia
+CREATE INDEX idx_users_age
+ON users USING btree (age);
+```
+
+### **Struktura B-tree**
+
+Drzewo jest zbalansowane. Strony wewnętrzne kierują wyszukiwanie, a strony liści zawierają wpisy indeksowe.
+
+B-tree obsługuje:
+
+```
+WHERE age = 30
+WHERE age > 30
+WHERE age >= 30
+WHERE age < 30
+WHERE age <= 30
+WHERE age BETWEEN 20 AND 40
+WHERE age IN (20, 30, 40)
+WHERE age IS NULL
+WHERE age IS NOT NULL
+ORDER BY age
+```
+
+Wyszukiwanie punktowe ma w uproszczeniu złożoność `O(log n)`. Wyszukiwanie zakresowe polega na znalezieniu początku zakresu i przechodzeniu po kolejnych wpisach liści.
+
+### **B-tree i LIKE**
+
+```
+WHERE name LIKE 'Jan%'    -- Może użyć indeksu
+WHERE name LIKE '%Jan'    -- Nie jako zwykłe
+                         -- wyszukiwanie B-tree
+WHERE name LIKE '%Jan%'   -- Analogicznie
+```
+
+Dlaczego? Ponieważ wszystkie wartości rozpoczynające się od określonego prefiksu można znaleźć w odpowiednim uporządkowanym zakresie indeksu.
+
+Przy collation innej niż `C` może być potrzebna specjalna klasa operatorów:
+
+```
+CREATE INDEX idx_users_name
+ON users (name text_pattern_ops);
+```
+
+Dla `varchar` odpowiednikiem jest `varchar_pattern_ops`.
+
+W przypadku `ILIKE` i `~*` zwykły B-tree ma dodatkowe ograniczenia – użyteczny prefiks nie może zależeć od zmiany wielkości liter.
+
+## **2.2. Hash**
+
+```
+CREATE INDEX idx_users_email_hash
+ON users USING hash (email);
+```
+
+Hash przechowuje 32-bitowy kod wyliczony z wartości. Obsługuje wyłącznie porównania równości.
+
+```
+WHERE email = 'abc@example.com'  -- Tak
+WHERE email > 'abc@example.com'  -- Nie
+ORDER BY email                  -- Nie
+```
+
+Różne wartości mogą mieć ten sam hash, dlatego dopasowanie musi zostać zweryfikowane.
+
+B-tree jest zazwyczaj bardziej uniwersalnym wyborem. Hash warto rozważać na podstawie pomiarów konkretnego workloadu.
+
+## **2.3. GiST – Generalized Search Tree**
+
+GiST to infrastruktura umożliwiająca implementację różnych strategii indeksowania, a nie jeden sztywny algorytm.
+
+Przykład zastosowania: wyszukiwanie przestrzenne.
+
+```
+CREATE INDEX idx_places_location
+ON places USING gist (location);
+```
+
+Wyszukiwanie najbliższych punktów:
+
+```
+SELECT *
+FROM places
+ORDER BY location <-> point '(101,456)'
+LIMIT 10;
+```
+
+To tzw. **KNN – K-Nearest Neighbors**.
+
+GiST może obsługiwać między innymi operatory zawierania, przecinania i odległości. Konkretne możliwości zależą od operator class.
+
+## **2.4. SP-GiST – Space-Partitioned GiST**
+
+Umożliwia implementację niezbalansowanych struktur danych, takich jak:
+
+- Quadtrees – podział przestrzeni na cztery części.
+- K-d trees – podział według kolejnych wymiarów.
+- Radix trees / tries – podział według prefiksów.
+
+Przykładowy quadtree: obszary o większym zagęszczeniu danych mogą być dzielone dalej.
+
+```
+CREATE INDEX idx_places_spgist
+ON places USING spgist (location);
+```
+
+Podobnie jak GiST, może obsługiwać wyszukiwanie najbliższych sąsiadów, jeśli pozwala na to operator class.
+
+## **2.5. GIN – Generalized Inverted Index**
+
+Bardzo ważny przy JSONB, tablicach i wyszukiwaniu pełnotekstowym.
+
+Zamiast indeksować całą wartość jako jeden klucz, GIN może indeksować jej poszczególne elementy.
+
+### **Dane w tabeli**
+
+| ID | tags             |
+| -- | ---------------- |
+| 1  | postgres, sql    |
+| 2  | java, sql        |
+| 3  | postgres, docker |
+
+### **Odwrócony indeks GIN**
+
+postgres
+
+1
+
+3
+
+sql
+
+1
+
+2
+
+java
+
+2
+
+docker
+
+3
+
+Element → lista lokalizacji pasujących wierszy (tu dla uproszczenia pokazana jako ID).
+
+```
+CREATE INDEX idx_articles_tags
+ON articles USING gin (tags);
+```
+
+```
+-- Zawiera postgres
+WHERE tags @> ARRAY['postgres']
+
+-- Ma przynajmniej jeden wspólny element
+WHERE tags && ARRAY['postgres', 'java']
+
+-- Jest podzbiorem
+WHERE tags <@ ARRAY['postgres', 'sql']
+```
+
+Dodatkowe praktyczne zastosowanie – JSONB:
+
+```
+CREATE INDEX idx_products_metadata
+ON products USING gin (metadata);
+```
+
+```
+SELECT *
+FROM products
+WHERE metadata @> '{"color":"red"}';
+```
+
+GIN może być kosztowny podczas zapisu, ponieważ jeden wiersz może generować wiele wpisów indeksowych.
+
+## **2.6. BRIN – Block Range Index**
+
+BRIN nie musi przechowywać osobnego wpisu dla każdego wiersza. Przechowuje podsumowania zakresów fizycznych bloków tabeli.
+
+### **Przykład indeksowania dat**
+
+**Bloki 0–127**
+
+Styczeń
+
+01.01 – 31.01
+
+Pomiń
+
+**Bloki 128–255**
+
+Luty
+
+01.02 – 28.02
+
+Pomiń
+
+**Bloki 256–383**
+
+Marzec
+
+01.03 – 31.03
+
+Odczytaj
+
+**Bloki 384–511**
+
+Kwiecień
+
+01.04 – 30.04
+
+Pomiń
+
+Zapytanie o dane z marca pomija zakresy bloków, które nie mogą zawierać pasujących wartości.
+
+```
+CREATE INDEX idx_logs_created
+ON logs USING brin (created_at);
+```
+
+Można ustawić wielkość podsumowywanego zakresu:
+
+```
+CREATE INDEX idx_logs_created
+ON logs USING brin (created_at)
+WITH (pages_per_range = 64);
+```
+
+Mniejszy zakres oznacza dokładniejsze podsumowania, ale większy indeks.
+
+BRIN jest szczególnie dobry dla tabel z logami, zdarzeniami, historią transakcji i danymi dopisywanymi chronologicznie.
+
+**Kluczowy warunek:** wartości muszą być dobrze skorelowane z fizyczną kolejnością danych. BRIN wskazuje potencjalnie pasujące bloki, a PostgreSQL sprawdza znajdujące się w nich wiersze.
+
+Cały opis typów indeksów odpowiada sekcji 11.2 dokumentacji. Bloom jest tam jedynie wymieniony, dlatego nie traktuję jego wewnętrznej implementacji jako omówionej w rozdziale.&#x20;
+
+Wklejony tekst(5).txt
+
+
+
+# **3. Multicolumn indexes – indeksy wielokolumnowe**
+
+Jeden z najważniejszych tematów podczas optymalizacji rzeczywistych aplikacji.
+
+```
+CREATE INDEX idx_orders
+ON orders (customer_id, status, created_at);
+```
+
+Musisz zrozumieć, że to nie są trzy niezależne indeksy. To jedna struktura uporządkowana według trzech kluczy.
+
+### **Jak uporządkowany jest indeks (a, b)?**
+
+## **3.1. Leftmost prefix rule**
+
+Dla indeksu:
+
+```
+CREATE INDEX idx_abc ON example (a, b, c);
+```
+
+| Warunek                     | Typowa efektywność            |
+| --------------------------- | ----------------------------- |
+| `a = 1`                     | Bardzo dobra                  |
+| `a = 1 AND b = 2`           | Bardzo dobra                  |
+| `a = 1 AND b = 2 AND c = 3` | Bardzo dobra                  |
+| `a = 1 AND c = 3`           | Zależna od danych             |
+| `b = 2`                     | Zależna od skip scan          |
+| `c = 3`                     | Zazwyczaj niska               |
+| `a > 1 AND b = 2`           | Ograniczona przez zakres na a |
+
+Dokładna reguła B-tree:
+
+**Warunki równości na początkowych kolumnach oraz warunek zakresowy na pierwszej kolumnie bez warunku równości ograniczają skanowany fragment indeksu.**
+
+Kolejne kolumny nadal mogą służyć do filtrowania wpisów indeksowych, ale niekoniecznie ograniczą zakres skanowania.
+
+## **3.2. Interaktywny przykład**
+
+Zmieniaj warunki i obserwuj, który fragment indeksu jest skanowany.
+
+**Indeks B-tree (a, b)**
+
+Warunek na a
+
+a = 2
+
+a ≥ 2
+
+Brak warunku
+
+Warunek na b
+
+b = 3
+
+b ≥ 3
+
+Brak warunku
+
+Pasuje
+
+Skanowane, odrzucone
+
+Pomijane
+
+Skanowane wpisy
+
+# **24 / 24**
+
+Pasujące wpisy
+
+# **4**
+
+Uproszczony model klasycznego skanowania B-tree, bez optymalizacji skip scan i kosztów odczytu stron.
+
+## **3.3. Skip Scan – ważna optymalizacja**
+
+Załączony rozdział opisuje mechanizm skip scan dostępny w PostgreSQL 18.
+
+Załóżmy, że mamy:
+
+```
+CREATE INDEX idx_users ON users (gender, age);
+```
+
+Zapytanie:
+
+```
+SELECT * FROM users WHERE age = 30;
+```
+
+PostgreSQL może wewnętrznie wykonać kilka wyszukiwań odpowiadających warunkom:
+
+```
+WHERE gender = 'F' AND age = 30
+WHERE gender = 'M' AND age = 30
+```
+
+Zamiast skanować cały indeks, przeskakuje do odpowiednich grup.
+
+Skip scan opłaca się przede wszystkim wtedy, gdy początkowa kolumna ma mało różnych wartości (low cardinality).
+
+Jeżeli pierwszą kolumną jest unikalny identyfikator z milionem różnych wartości, takie przeskakiwanie prawdopodobnie nie będzie opłacalne.
+
+Skip scan może również działać wewnątrz skanowanego zakresu, np. dla:
+
+```
+WHERE a = 5 AND b >= 42 AND c < 77
+```
+
+Planner może zdecydować o pomijaniu niepasujących końcówek kolejnych grup `b`.
+
+## **3.4. Kolejność kolumn zależnie od typu indeksu**
+
+| Typ     | Znaczenie kolejności kolumn                                   |
+| ------- | ------------------------------------------------------------- |
+| B-tree  | Bardzo duże                                                   |
+| GiST    | Pierwsza kolumna szczególnie ważna                            |
+| GIN     | Kolejność nie wpływa na efektywność wyszukiwania w ten sposób |
+| BRIN    | Analogicznie do GIN                                           |
+| Hash    | Nie obsługuje wielu kolumn kluczowych                         |
+| SP-GiST | Nie obsługuje wielu kolumn kluczowych                         |
+
+Domyślny limit to 32 kolumny łącznie z kolumnami `INCLUDE`.
+
+Nie istnieje uniwersalna zasada, że najbardziej selektywna kolumna zawsze powinna być pierwsza. Kolejność należy projektować pod rzeczywiste zapytania.&#x20;
+
+Wklejony tekst(5).txt
+
+
+
+# **4. Indeksy i ORDER BY**
+
+B-tree potrafi zwracać dane w uporządkowanej kolejności bez dodatkowego sortowania.
+
+```
+CREATE INDEX idx_orders_created
+ON orders (created_at);
+```
+
+```
+SELECT *
+FROM orders
+ORDER BY created_at DESC
+LIMIT 10;
+```
+
+**Bez odpowiedniego indeksu**
+
+Seq Scan – wszystkie dane
+
+Sort – ustalenie 10 największych wartości
+
+Limit 10
+
+**Z odpowiednim indeksem**
+
+Index Scan Backward
+
+Limit 10 – zakończenie skanowania
+
+To jedna z najważniejszych optymalizacji w aplikacjach wykorzystujących paginację, historię operacji i listy ostatnich zdarzeń.
+
+## **4.1. Forward i Backward Scan**
+
+Domyślny indeks:
+
+```
+CREATE INDEX idx_x ON example (x);
+```
+
+Obsługuje oba kierunki:
+
+```
+ORDER BY x ASC NULLS LAST
+ORDER BY x DESC NULLS FIRST
+```
+
+Nie potrzebujesz dwóch indeksów tylko dlatego, że czasami sortujesz rosnąco, a czasami malejąco.
+
+## **4.2. Sortowanie wielokolumnowe**
+
+```
+CREATE INDEX idx_xy ON example (x ASC, y ASC);
+```
+
+| ORDER BY         | Pełna zgodność z kolejnością indeksu |
+| ---------------- | ------------------------------------ |
+| `x ASC, y ASC`   | Tak                                  |
+| `x DESC, y DESC` | Tak                                  |
+| `x ASC, y DESC`  | Nie                                  |
+| `x DESC, y ASC`  | Nie                                  |
+
+Dla mieszanych kierunków:
+
+```
+CREATE INDEX idx_xy_mixed
+ON example (x ASC, y DESC);
+```
+
+## **4.3. NULLS FIRST i NULLS LAST**
+
+```
+CREATE INDEX idx_priority
+ON tasks (priority DESC NULLS LAST);
+```
+
+Możesz jawnie kontrolować położenie wartości `NULL`.
+
+Ważne: jeżeli zapytanie pobiera znaczną część tabeli, `Seq Scan + Sort` może być szybszy niż uporządkowany Index Scan, ze względu na koszt dostępu do heap.&#x20;
+
+Wklejony tekst(5).txt
+
+
+
+# **5. Łączenie indeksów – Bitmap Scan**
+
+Załóżmy, że mamy dwa niezależne indeksy:
+
+```
+CREATE INDEX idx_users_age ON users (age);
+CREATE INDEX idx_users_city ON users (city);
+```
+
+PostgreSQL może wykorzystać oba w jednym zapytaniu.
+
+```
+SELECT *
+FROM users
+WHERE age = 30 AND city = 'Krakow';
+```
+
+BitmapAndBitmapOr
+
+Uproszczona bitmapa lokalizacji ośmiu wierszy
+
+age = 30
+
+### **1**
+
+1
+
+### **0**
+
+2
+
+### **1**
+
+3
+
+### **1**
+
+4
+
+### **0**
+
+5
+
+### **1**
+
+6
+
+### **0**
+
+7
+
+### **0**
+
+8
+
+city = Krakow
+
+### **0**
+
+1
+
+### **1**
+
+2
+
+### **1**
+
+3
+
+### **0**
+
+4
+
+### **0**
+
+5
+
+### **1**
+
+6
+
+### **0**
+
+7
+
+### **1**
+
+8
+
+Wynik AND
+
+### **0**
+
+1
+
+### **0**
+
+2
+
+### **1**
+
+3
+
+### **0**
+
+4
+
+### **0**
+
+5
+
+### **1**
+
+6
+
+### **0**
+
+7
+
+### **0**
+
+8
+
+Wiersze do pobrania: **3, 6**
+
+Przykładowy plan wykonania:
+
+```
+Bitmap Heap Scan on users
+  Recheck Cond: (...)
+  -> BitmapAnd
+       -> Bitmap Index Scan on idx_users_age
+       -> Bitmap Index Scan on idx_users_city
+```
+
+Mechanizm:
+
+1. Bitmap Index Scan znajduje lokalizacje pasujących wierszy.
+2. BitmapAnd lub BitmapOr łączy wyniki.
+3. Bitmap Heap Scan odwiedza odpowiednie strony tabeli w kolejności fizycznej.
+4. Zwracane są pasujące wiersze.
+
+Zaleta: ograniczenie losowych odczytów heap.
+
+Wada: tracimy uporządkowanie wynikające z kolejności indeksów. `ORDER BY` może wymagać dodatkowego sortowania.
+
+## **5.1. Dwa indeksy czy jeden złożony?**
+
+| Konfiguracja | `WHERE x` | `WHERE y`            | `WHERE x AND y` |
+| ------------ | --------- | -------------------- | --------------- |
+| `(x)`        | Dobra     | Brak                 | Częściowa       |
+| `(x), (y)`   | Dobra     | Dobra                | BitmapAnd       |
+| `(x,y)`      | Dobra     | Zależna od skip scan | Bardzo dobra    |
+| `(x,y), (y)` | Dobra     | Dobra                | Bardzo dobra    |
+
+Jeśli najczęściej wyszukujesz po obu kolumnach jednocześnie, indeks złożony zwykle będzie lepszy. Jeśli zapytania są bardziej zróżnicowane, osobne indeksy mogą być korzystniejsze.&#x20;
+
+Wklejony tekst(5).txt
+
+
+
+# **6. Unique indexes – indeksy unikalne**
+
+Indeks może służyć nie tylko wydajności, ale także zapewnieniu integralności danych.
+
+```
+CREATE UNIQUE INDEX idx_users_email
+ON users (email);
+```
+
+Próba dodania drugiego identycznego adresu e-mail zakończy się błędem.
+
+## **6.1. Unikalność wielu kolumn**
+
+```
+CREATE UNIQUE INDEX idx_membership
+ON memberships (user_id, organization_id);
+```
+
+| user_id | organization_id | Dozwolone           |
+| ------- | --------------- | ------------------- |
+| 1       | 10              | Tak                 |
+| 1       | 20              | Tak                 |
+| 2       | 10              | Tak                 |
+| 1       | 10              | Nie – duplikat pary |
+
+Unikalna musi być kombinacja wszystkich kluczy, a nie każda kolumna osobno.
+
+## **6.2. NULLS NOT DISTINCT**
+
+Domyślnie unikalny indeks dopuszcza wiele wartości `NULL`.
+
+```
+CREATE UNIQUE INDEX idx_email
+ON users (email) NULLS NOT DISTINCT;
+```
+
+W tym przypadku `NULL` jest traktowany jak wartość równa innemu `NULL` na potrzeby sprawdzania unikalności.
+
+| Wartości   | UNIQUE | UNIQUE NULLS NOT DISTINCT |
+| ---------- | ------ | ------------------------- |
+| A, B       | Tak    | Tak                       |
+| A, A       | Nie    | Nie                       |
+| NULL, NULL | Tak    | Nie                       |
+
+## **6.3. PRIMARY KEY i UNIQUE constraints**
+
+```
+CREATE TABLE users (
+    id bigint PRIMARY KEY,
+    email text UNIQUE
+);
+```
+
+PostgreSQL automatycznie utworzy dwa unikalne indeksy B-tree.
+
+Nie twórz dodatkowych identycznych indeksów ręcznie. Byłyby redundantne.
+
+Tylko B-tree obsługuje indeksy `UNIQUE`.&#x20;
+
+Wklejony tekst(5).txt
+
+
+
+# **7. Expression indexes – indeksy funkcyjne**
+
+Indeksować można nie tylko kolumnę, ale również wynik wyrażenia.
+
+Problem:
+
+```
+CREATE INDEX idx_email ON users (email);
+```
+
+```
+SELECT *
+FROM users
+WHERE lower(email) = 'jan@example.com';
+```
+
+Zwykły indeks na `email` nie zapewnia bezpośredniego wyszukiwania według `lower(email)`.
+
+Rozwiązanie:
+
+```
+CREATE INDEX idx_email_lower
+ON users (lower(email));
+```
+
+| Wartość w heap     | Klucz w indeksie   |
+| ------------------ | ------------------ |
+| `Jan@Example.com`  | `jan@example.com`  |
+| `ANNA@Example.com` | `anna@example.com` |
+| `Adam@Example.com` | `adam@example.com` |
+
+Wynik funkcji jest obliczany podczas utrzymywania indeksu i przechowywany jako klucz.
+
+Podczas wyszukiwania PostgreSQL nie musi ponownie obliczać `lower(email)` dla każdego indeksowanego wiersza.
+
+## **7.1. Unikalność niezależna od wielkości liter**
+
+```
+CREATE UNIQUE INDEX idx_email_unique
+ON users (lower(email));
+```
+
+Teraz `Jan@example.com` i `JAN@example.com` nie mogą współistnieć.
+
+## **7.2. Indeksowanie wyrażeń**
+
+```
+CREATE INDEX idx_full_name
+ON users ((first_name || ' ' || last_name));
+```
+
+```
+SELECT *
+FROM users
+WHERE (first_name || ' ' || last_name) = 'Jan Kowalski';
+```
+
+Dodatkowe nawiasy są wymagane dla zwykłych wyrażeń. Przy bezpośrednim wywołaniu funkcji można je pominąć.
+
+## **7.3. IMMUTABLE, STABLE i VOLATILE**
+
+To dodatkowa wiedza potrzebna do zrozumienia indeksów funkcyjnych.
+
+| Kategoria funkcji | Znaczenie                                            |
+| ----------------- | ---------------------------------------------------- |
+| IMMUTABLE         | Te same argumenty zawsze dają ten sam wynik          |
+| STABLE            | Wynik jest stabilny w obrębie pojedynczego polecenia |
+| VOLATILE          | Wynik może zmieniać się nawet w trakcie polecenia    |
+
+Funkcje używane w definicji wyrażenia indeksowego muszą być `IMMUTABLE`.
+
+Nie można sensownie przechowywać w indeksie wartości, która zmienia się wraz z upływem czasu bez aktualizacji wiersza.
+
+```
+-- Niepoprawny indeks
+CREATE INDEX idx_invalid
+ON orders ((now() - created_at));
+```
+
+Indeksy funkcyjne zwiększają koszt `INSERT` oraz aktualizacji innych niż HOT, ale pozwalają przenieść koszt obliczeń z odczytu na zapis.&#x20;
+
+Wklejony tekst(5).txt
+
+
+
+# **8. Partial indexes – indeksy częściowe**
+
+Jeden z najbardziej użytecznych mechanizmów PostgreSQL.
+
+Indeks częściowy zawiera wyłącznie wiersze spełniające określony warunek.
+
+```
+CREATE INDEX idx_pending_orders
+ON orders (created_at)
+WHERE status = 'PENDING';
+```
+
+### **Tabela orders**
+
+PENDING – trafia do indeksu
+
+Pozostałe statusy – pomijane
+
+Jeżeli tabela ma milion zamówień, ale tylko 1% oczekuje na realizację, indeks częściowy będzie przechowywał wpisy tylko dla tych 10 tysięcy zamówień.
+
+Symulacja dla tabeli z 1 000 000 wierszy
+
+**Odsetek zamówień PENDING**
+
+## **1%**
+
+Zwykły indeks – liczba indeksowanych wierszy
+
+1 000 000
+
+Partial index – liczba indeksowanych wierszy
+
+# **10 000**
+
+To porównanie liczby wierszy, a nie dokładnego rozmiaru indeksów na dysku.
+
+## **8.1. Kiedy PostgreSQL użyje partial index?**
+
+```
+CREATE INDEX idx_pending
+ON orders (customer_id)
+WHERE status = 'PENDING';
+```
+
+| Zapytanie WHERE                            | Może użyć indeksu? |
+| ------------------------------------------ | ------------------ |
+| `status = 'PENDING' AND customer_id = 5`   | Tak                |
+| `status = 'PENDING'`                       | Tak                |
+| `customer_id = 5`                          | Nie                |
+| `status = 'COMPLETED' AND customer_id = 5` | Nie                |
+
+Planner musi udowodnić, że warunek zapytania implikuje predykat indeksu.
+
+Nie musi być identyczny tekstowo, ale PostgreSQL nie posiada zaawansowanego mechanizmu dowodzenia równoważności dowolnych wyrażeń.
+
+Przykład:
+
+```
+CREATE INDEX idx_small_x
+ON example (x)
+WHERE x < 100;
+```
+
+```
+WHERE x < 50   -- Może użyć
+WHERE x < 200  -- Nie może użyć
+```
+
+## **8.2. Prepared statements – pułapka**
+
+```
+PREPARE get_orders(text, bigint) AS
+SELECT *
+FROM orders
+WHERE status = $1 AND customer_id = $2;
+```
+
+Przy planie generycznym planner nie wie, czy `$1` będzie równe `'PENDING'`.
+
+Dlatego nie może zagwarantować zgodności z predykatem indeksu. Plan niestandardowy (custom plan), tworzony dla konkretnych parametrów, może natomiast pozwolić na jego użycie. To doprecyzowanie wykraczające poza rozdział.
+
+## **8.3. Partial unique index**
+
+Bardzo przydatny do implementacji reguł biznesowych.
+
+Załóżmy, że użytkownik może mieć wiele subskrypcji historycznych, ale tylko jedną aktywną.
+
+```
+CREATE UNIQUE INDEX idx_one_active_subscription
+ON subscriptions (user_id)
+WHERE active = true;
+```
+
+| user_id | active | Dozwolone |
+| ------- | ------ | --------- |
+| 1       | false  | Tak       |
+| 1       | false  | Tak       |
+| 1       | true   | Tak       |
+| 1       | true   | Nie       |
+
+Inny przykład – soft delete:
+
+```
+CREATE UNIQUE INDEX idx_active_email
+ON users (email)
+WHERE deleted_at IS NULL;
+```
+
+## **8.4. Czego nie robić?**
+
+Nie twórz setek partial indexes dla każdej kategorii:
+
+```
+CREATE INDEX idx_cat1 ON products (name)
+WHERE category = 1;
+
+CREATE INDEX idx_cat2 ON products (name)
+WHERE category = 2;
+```
+
+Zazwyczaj lepszy będzie:
+
+```
+CREATE INDEX idx_category_name
+ON products (category, name);
+```
+
+Planner nie rozumie automatycznie wzajemnych zależności między wszystkimi indeksami częściowymi i musi sprawdzać ich przydatność. Jeżeli potrzebujesz fizycznego podziału bardzo dużej tabeli, rozważ partycjonowanie.&#x20;
+
+Wklejony tekst(5).txt
+
+
+
+# **9. Index-only scan i Covering index**
+
+To temat, który odróżnia podstawową znajomość indeksów od zaawansowanej.
+
+## **9.1. Index Scan vs Index Only Scan**
+
+**Index Scan**
+
+**Index Only Scan**
+
+Index Only Scan może całkowicie pominąć odczyt heap, jeżeli widoczność wierszy jest potwierdzona.
+
+Mamy zapytanie:
+
+```
+SELECT email
+FROM users
+WHERE id = 42;
+```
+
+Indeks:
+
+```
+CREATE INDEX idx_users_id ON users (id);
+```
+
+PostgreSQL musi znaleźć `id` w indeksie, a następnie pobrać `email` z heap.
+
+Możemy jednak zbudować covering index:
+
+```
+CREATE INDEX idx_users_covering
+ON users (id) INCLUDE (email);
+```
+
+Teraz wszystkie potrzebne dane znajdują się w indeksie.
+
+## **9.2. INCLUDE vs zwykła kolumna indeksowa**
+
+```
+CREATE INDEX idx_a ON users (id, email);
+
+CREATE INDEX idx_b ON users (id) INCLUDE (email);
+```
+
+| Właściwość                             | `(id, email)` | `(id) INCLUDE (email)` |
+| -------------------------------------- | ------------- | ---------------------- |
+| id jest kluczem                        | Tak           | Tak                    |
+| email jest kluczem                     | Tak           | Nie                    |
+| email może być zwrócony z indeksu      | Tak           | Tak                    |
+| email uczestniczy w nawigacji          | Może          | Nie                    |
+| email uczestniczy w unikalności UNIQUE | Tak           | Nie                    |
+
+Przykład:
+
+```
+CREATE UNIQUE INDEX idx_users
+ON users (id) INCLUDE (email);
+```
+
+Unikalność dotyczy wyłącznie `id`.
+
+Kolumny `INCLUDE` nazywamy **payload columns**.
+
+## **9.3. MVCC – dlaczego same dane w indeksie nie wystarczą?**
+
+PostgreSQL wykorzystuje MVCC (Multi-Version Concurrency Control).
+
+Różne transakcje mogą widzieć różne wersje tego samego wiersza. Indeks nie zawiera wszystkich informacji potrzebnych do sprawdzenia widoczności wersji wiersza.
+
+Dlatego nawet jeżeli wszystkie potrzebne kolumny są w indeksie, pozostaje pytanie: czy dana wersja wiersza jest widoczna dla aktualnej transakcji?
+
+Rozwiązaniem jest Visibility Map.
+
+## **9.4. Visibility Map**
+
+PostgreSQL przechowuje informację, czy wszystkie wiersze na danej stronie heap są widoczne dla wszystkich transakcji.
+
+**Kliknij stronę heap, aby zmienić jej stan all-visible**
+
+Strona 0All-visible = 1
+
+Strona 1All-visible = 1
+
+Strona 2All-visible = 0
+
+Strona 3All-visible = 1
+
+Strona 4All-visible = 0
+
+Strona 5All-visible = 0
+
+Visibility Map
+
+## **1**
+
+## **1**
+
+## **0**
+
+## **1**
+
+## **0**
+
+## **0**
+
+Strony, dla których można uniknąć odczytu heap: **3 / 6**
+
+Model zakłada, że zapytanie potrzebuje danych ze wszystkich pokazanych stron, a indeks zawiera wszystkie wymagane kolumny.
+
+Jeżeli bit `all-visible` jest ustawiony, PostgreSQL nie musi sprawdzać widoczności wiersza w heap.
+
+Jeżeli nie jest ustawiony, musi odwiedzić heap mimo wykonywania Index Only Scan.
+
+Dodatkowo `VACUUM` może ustawiać bity widoczności, a modyfikacje danych mogą je czyścić.
+
+## **9.5. Jak sprawdzić, czy to rzeczywiście działa?**
+
+```
+EXPLAIN (ANALYZE, BUFFERS)
+SELECT email
+FROM users
+WHERE id = 42;
+```
+
+Przykładowy wynik:
+
+```
+Index Only Scan using idx_users_covering on users
+  Index Cond: (id = 42)
+  Heap Fetches: 0
+```
+
+`Heap Fetches: 0` jest bardzo dobrym wynikiem – nie trzeba było odwiedzać heap w celu sprawdzenia widoczności.
+
+## **9.6. Suffix truncation**
+
+Mechanizm wewnętrzny B-tree, który usuwa niepotrzebne końcowe kolumny z wpisów na wyższych poziomach drzewa.
+
+Kolumny INCLUDE są usuwane z wyższych poziomów B-tree, ponieważ nie służą do nawigacji.
+
+Mechanizm może usuwać również końcowe kolumny kluczowe, jeżeli krótszy prefiks wystarcza do rozróżnienia zakresów.
+
+## **9.7. Ograniczenia**
+
+| Typ indeksu | Index Only Scan     | INCLUDE |
+| ----------- | ------------------- | ------- |
+| B-tree      | Tak                 | Tak     |
+| GiST        | Zależnie od opclass | Tak     |
+| SP-GiST     | Zależnie od opclass | Tak     |
+| GIN         | Nie                 | Nie     |
+| BRIN        | Nie                 | Nie     |
+| Hash        | Nie                 | Nie     |
+
+Nie dodawaj dużych kolumn do `INCLUDE` bez potrzeby. Powiększają indeks, a przekroczenie maksymalnego rozmiaru wpisu indeksowego może nawet spowodować błąd podczas wstawiania danych.
+
+Dodatkowe przypadki opisane w rozdziale:
+
+- Indeks na `f(x)` może wymagać `INCLUDE (x)`, aby planner rozpoznał możliwość wykonania Index Only Scan.
+- Partial index może pozwolić na Index Only Scan mimo braku kolumny predykatu w indeksie, ponieważ wszystkie jego wpisy już spełniają ten predykat.
+- `INCLUDE` nie obsługuje wyrażeń jako kolumn payload.
+
+Wklejony tekst(5).txt
+
+# **10. Operator classes i Operator families**
+
+To mechanizm wyjaśniający, dlaczego indeks obsługuje jedne operatory, a innych nie.
+
+Samo wskazanie typu indeksu nie wystarcza. PostgreSQL musi również wiedzieć, jak porównywać i interpretować indeksowane wartości.
+
+**Index Access Method**
+
+B-tree, GIN, GiST...
+
+**Operator Family**
+
+Grupa powiązanych klas i operatorów
+
+**Operator Class**
+
+Zachowanie indeksu dla określonego typu danych
+
+**Operators + Support Functions**
+
+Porównywanie, wyszukiwanie i nawigacja
+
+## **10.1. Składnia**
+
+```
+CREATE INDEX idx_name
+ON users USING btree (name text_pattern_ops);
+```
+
+`text_pattern_ops` określa sposób porównywania wartości tekstowych.
+
+| Operator class        | Zastosowanie                   |
+| --------------------- | ------------------------------ |
+| `int4_ops`            | Standardowe porównania integer |
+| `text_ops`            | Standardowe porównania text    |
+| `text_pattern_ops`    | Wyszukiwanie prefiksów text    |
+| `varchar_pattern_ops` | Wyszukiwanie prefiksów varchar |
+| `bpchar_pattern_ops`  | Wyszukiwanie prefiksów char    |
+
+Klasy `pattern_ops` porównują tekst znak po znaku, zamiast stosować lokalne reguły sortowania.
+
+Obsługują zwykłą równość, ale nie zastępują standardowych klas dla operatorów zakresowych `>`, `>=`, `<`, `<=`.
+
+## **10.2. Operator family**
+
+Operator family grupuje klasy operatorów o zgodnej semantyce, umożliwiając między innymi porównywanie różnych typów danych.
+
+Przykładowo rodzina operatorów liczb całkowitych może obsługiwać porównania między `smallint`, `integer` i `bigint`.
+
+## **10.3. Jak sprawdzić dostępne klasy?**
+
+```
+SELECT
+    am.amname AS index_method,
+    opc.opcname AS opclass_name,
+    opc.opcintype::regtype AS indexed_type,
+    opc.opcdefault AS is_default
+FROM pg_am am
+JOIN pg_opclass opc
+    ON opc.opcmethod = am.oid
+ORDER BY index_method, opclass_name;
+```
+
+Rodziny operatorów:
+
+```
+SELECT
+    am.amname,
+    opf.opfname,
+    amop.amopopr::regoperator
+FROM pg_am am
+JOIN pg_opfamily opf
+    ON opf.opfmethod = am.oid
+JOIN pg_amop amop
+    ON amop.amopfamily = opf.oid
+ORDER BY 1, 2, 3;
+```
+
+W `psql` możesz skorzystać ze skrótów:
+
+| Polecenie | Znaczenie         |
+| --------- | ----------------- |
+| `\dAc`    | Operator classes  |
+| `\dAf`    | Operator families |
+| `\dAo`    | Operatory rodzin  |
+
+## **10.4. Praktyczne rozszerzenie – GIN i JSONB**
+
+Ten przykład wykracza poza załączony rozdział, ale dobrze pokazuje znaczenie operator classes.
+
+```
+CREATE INDEX idx_json_default
+ON products USING gin (metadata jsonb_ops);
+
+CREATE INDEX idx_json_path
+ON products USING gin (metadata jsonb_path_ops);
+```
+
+| Operator | jsonb_ops | jsonb_path_ops |
+| -------- | --------- | -------------- |
+| `@>`     | Tak       | Tak            |
+| `?`      | Tak       | Nie            |
+| `?\\|`   | Tak       | Nie            |
+| `?&`     | Tak       | Nie            |
+| `@?`     | Tak       | Tak            |
+| `@@`     | Tak       | Tak            |
+
+Ten sam typ indeksu, ta sama kolumna, ale inne możliwości wyszukiwania.
+
+`jsonb_path_ops` często daje mniejszy i bardziej wyspecjalizowany indeks, natomiast `jsonb_ops` obsługuje szerszy zestaw operatorów.&#x20;
+
+Wklejony tekst(5).txt
+
+
+
+# **11. Collations – reguły porównywania tekstu**
+
+Collation określa zasady porównywania i sortowania tekstu.
+
+Różne języki mogą stosować różne reguły kolejności znaków, np. `a`, `ą`, `z`, `ż`.
+
+Indeks musi być zgodny z regułami porównywania stosowanymi przez zapytanie.
+
+```
+CREATE INDEX idx_name_c
+ON users (name COLLATE "C");
+```
+
+```
+SELECT *
+FROM users
+ORDER BY name COLLATE "C";
+```
+
+Możesz mieć również inny indeks na tej samej kolumnie, wykorzystujący inną collation dostępną w bazie.
+
+Dostępne collations sprawdzisz przez:
+
+```
+SELECT * FROM pg_collation;
+```
+
+**Jedna kolumna indeksu obsługuje jedną collation.**
+
+Domyślnie indeks dziedziczy collation indeksowanej kolumny. Jeżeli zapytanie używa innej, indeks może nie nadawać się do przyspieszenia danego porównania.&#x20;
+
+Wklejony tekst(5).txt
+
+
+
+# **12. Query Planner – dlaczego PostgreSQL nie używa indeksu?**
+
+To prawdopodobnie najważniejsza umiejętność praktyczna.
+
+Planner nie wybiera indeksu dlatego, że istnieje. Wybiera plan, który według jego oszacowań ma najniższy koszt.
+
+## **12.1. Selectivity i Cardinality**
+
+**Cardinality** – w tym kontekście liczba różnych wartości lub liczba wierszy, zależnie od tego, co analizujemy.
+
+**Selectivity** – część wierszy spełniających dany warunek.
+
+Przykładowa tabela z milionem wierszy:
+
+| Warunek          | Pasujące wiersze | Selectivity |
+| ---------------- | ---------------- | ----------- |
+| `id = 42`        | 1                | 0,0001%     |
+| `country = 'PL'` | 50 000           | 5%          |
+| `active = true`  | 950 000          | 95%         |
+
+Im mniejszy odsetek pasujących wierszy, tym częściej indeks okazuje się korzystny. Nie ma jednak uniwersalnego progu procentowego.
+
+### **Koszt skanowania a liczba pasujących wierszy**
+
+Index Scan
+
+Bitmap Scan
+
+Seq Scan
+
+Wykres poglądowy, nie benchmark. Rzeczywiste koszty zależą m.in. od cache, rozmiaru tabeli, korelacji danych i konfiguracji.
+
+## **12.2. Cztery podstawowe sposoby skanowania**
+
+| Scan             | Mechanizm               | Typowy przypadek                    |
+| ---------------- | ----------------------- | ----------------------------------- |
+| Seq Scan         | Odczyt tabeli           | Dużo pasujących danych              |
+| Index Scan       | Indeks + heap           | Mało pasujących danych              |
+| Bitmap Heap Scan | Bitmapa + heap          | Więcej rozproszonych dopasowań      |
+| Index Only Scan  | Indeks + Visibility Map | Wszystkie potrzebne dane w indeksie |
+
+## **12.3. ANALYZE**
+
+```
+ANALYZE users;
+```
+
+Zbiera statystyki potrzebne plannerowi.
+
+Dodatkowa wiedza praktyczna – najważniejsze statystyki możesz zobaczyć tutaj:
+
+```
+SELECT
+    attname,
+    null_frac,
+    n_distinct,
+    most_common_vals,
+    most_common_freqs,
+    histogram_bounds,
+    correlation
+FROM pg_stats
+WHERE tablename = 'users';
+```
+
+| Pole                | Znaczenie                                         |
+| ------------------- | ------------------------------------------------- |
+| `null_frac`         | Odsetek NULL                                      |
+| `n_distinct`        | Szacowana liczba różnych wartości                 |
+| `most_common_vals`  | Najczęstsze wartości                              |
+| `most_common_freqs` | Częstotliwość ich występowania                    |
+| `histogram_bounds`  | Granice histogramu                                |
+| `correlation`       | Korelacja wartości z fizyczną kolejnością wierszy |
+
+`correlation` jest szczególnie interesujące przy BRIN oraz szacowaniu kosztu Index Scan.
+
+## **12.4. EXPLAIN i EXPLAIN ANALYZE**
+
+```
+EXPLAIN
+SELECT * FROM users WHERE id = 42;
+```
+
+Pokazuje przewidywany plan bez wykonywania zapytania.
+
+```
+EXPLAIN (ANALYZE, BUFFERS)
+SELECT * FROM users WHERE id = 42;
+```
+
+Wykonuje zapytanie i pokazuje rzeczywiste wyniki pomiarów.
+
+Przykładowy plan wykonania
+
+Index Scan using idx_users_id on users
+
+&#x20; (cost=0.42..8.44 rows=1 width=64)
+
+&#x20; (actual time=0.021..0.023 rows=1 loops=1)
+
+&#x20; Index Cond: (id = 42)
+
+&#x20; Buffers: shared hit=4
+
+cost
+
+Szacowany koszt początkowy i całkowity. Nie jest wyrażony w milisekundach.
+
+rows
+
+Przewidywana liczba zwracanych wierszy.
+
+actual time
+
+Rzeczywisty czas wykonania w milisekundach.
+
+loops
+
+Liczba wykonań danego węzła planu.
+
+Index Cond
+
+Warunek obsługiwany przez indeks.
+
+shared hit
+
+Dostępy do bloków znalezionych w shared buffers.
+
+Uwaga: `EXPLAIN ANALYZE` rzeczywiście wykonuje również polecenia `UPDATE`, `INSERT` i `DELETE`.
+
+## **12.5. Index Cond vs Filter vs Recheck Cond**
+
+| Element planu            | Znaczenie                                         |
+| ------------------------ | ------------------------------------------------- |
+| `Index Cond`             | Warunek przekazany do mechanizmu indeksu          |
+| `Filter`                 | Dodatkowy warunek sprawdzany na zwróconych danych |
+| `Recheck Cond`           | Warunek, który może wymagać ponownej weryfikacji  |
+| `Rows Removed by Filter` | Wiersze odrzucone przez filtr                     |
+| `Heap Fetches`           | Odczyty heap podczas Index Only Scan              |
+
+Przykład:
+
+```
+CREATE INDEX idx_age ON users (age);
+```
+
+```
+SELECT *
+FROM users
+WHERE age = 30 AND active = true;
+```
+
+```
+Index Scan using idx_age on users
+  Index Cond: (age = 30)
+  Filter: active
+```
+
+Indeks wyszukuje użytkowników w wieku 30 lat. Następnie PostgreSQL sprawdza ich status aktywności.
+
+## **12.6. Wymuszanie indeksu w celach diagnostycznych**
+
+```
+SET enable_seqscan = off;
+
+EXPLAIN (ANALYZE, BUFFERS)
+SELECT * FROM users WHERE age = 30;
+
+RESET enable_seqscan;
+```
+
+Nie jest to bezwzględny zakaz Seq Scan. Ustawienie zniechęca planner do wyboru takiego planu.
+
+Służy przede wszystkim do eksperymentów i diagnostyki.
+
+Jeżeli indeks nadal nie jest używany, może istnieć fundamentalna niezgodność pomiędzy zapytaniem a indeksem.
+
+## **12.7. Statystyki wykorzystania indeksów**
+
+Dodatkowe praktyczne zapytanie:
+
+```
+SELECT
+    relname AS table_name,
+    indexrelname AS index_name,
+    idx_scan,
+    idx_tup_read,
+    idx_tup_fetch,
+    pg_size_pretty(
+        pg_relation_size(indexrelid)
+    ) AS index_size
+FROM pg_stat_user_indexes
+ORDER BY idx_scan ASC;
+```
+
+Pozwala znaleźć indeksy rzadko wykorzystywane oraz sprawdzić ich rozmiary.
+
+Nie usuwaj jednak indeksu automatycznie tylko dlatego, że `idx_scan = 0`. Może egzekwować ważne ograniczenie unikalności albo być potrzebny do rzadko wykonywanych operacji.
+
+Dokumentacja podkreśla konieczność eksperymentowania na realistycznych danych, aktualizowania statystyk i porównywania rzeczywistych czasów wykonania.&#x20;
+
+Wklejony tekst(5).txt
+
+
+
+# **13. Kompletna ściąga ze składni SQL**
+
+Zebrałem najważniejsze warianty składni z całego rozdziału wraz z kilkoma praktycznymi rozszerzeniami.
+
+Wybierz rodzaj indeksu lub operacjęConcurrent
+
+CREATE INDEX CONCURRENTLY idx ON tab (col);
+
+&#x20;Kopiuj SQL
+
+# **14. Laboratorium – przećwicz mechanizmy samodzielnie**
+
+Samo przeczytanie dokumentacji nie wystarczy do osiągnięcia poziomu eksperckiego. Przygotowałem dodatkowy zestaw ćwiczeń, który możesz wykonać na lokalnej bazie PostgreSQL.
+
+## **Przygotowanie tabeli**
+
+```
+CREATE TABLE orders (
+    id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    customer_id int NOT NULL,
+    status text NOT NULL,
+    amount numeric(10,2),
+    created_at timestamp NOT NULL
+);
+```
+
+Wygeneruj milion wierszy:
+
+```
+INSERT INTO orders (
+    customer_id,
+    status,
+    amount,
+    created_at
+)
+SELECT
+    (random() * 10000)::int,
+    CASE
+        WHEN random() < 0.02 THEN 'PENDING'
+        ELSE 'COMPLETED'
+    END,
+    (random() * 1000)::numeric(10,2),
+    timestamp '2024-01-01'
+        + g * interval '1 minute'
+FROM generate_series(1, 1000000) AS g;
+
+ANALYZE orders;
+```
+
+## **Eksperyment 1 – Seq Scan vs Index Scan**
+
+```
+EXPLAIN (ANALYZE, BUFFERS)
+SELECT *
+FROM orders
+WHERE customer_id = 123;
+```
+
+Utwórz indeks:
+
+```
+CREATE INDEX idx_customer
+ON orders (customer_id);
+```
+
+Wykonaj ponownie to samo zapytanie. Porównaj czas, liczbę odczytanych bloków oraz typ skanowania.
+
+## **Eksperyment 2 – kolejność kolumn**
+
+```
+CREATE INDEX idx_customer_status
+ON orders (customer_id, status);
+```
+
+Porównaj plany dla:
+
+```
+SELECT * FROM orders WHERE customer_id = 123;
+
+SELECT * FROM orders WHERE status = 'PENDING';
+
+SELECT * FROM orders
+WHERE customer_id = 123 AND status = 'PENDING';
+```
+
+## **Eksperyment 3 – Partial Index**
+
+```
+CREATE INDEX idx_pending
+ON orders (customer_id)
+WHERE status = 'PENDING';
+```
+
+Porównaj rozmiary:
+
+```
+SELECT
+    pg_size_pretty(
+        pg_relation_size('idx_customer')
+    ) AS full_index,
+    pg_size_pretty(
+        pg_relation_size('idx_pending')
+    ) AS partial_index;
+```
+
+## **Eksperyment 4 – Index Only Scan**
+
+```
+CREATE INDEX idx_customer_cover
+ON orders (customer_id)
+INCLUDE (amount);
+
+VACUUM ANALYZE orders;
+```
+
+```
+EXPLAIN (ANALYZE, BUFFERS)
+SELECT amount
+FROM orders
+WHERE customer_id = 123;
+```
+
+Zwróć uwagę na `Heap Fetches`. Następnie zmodyfikuj część wierszy i sprawdź, czy wynik się zmieni.
+
+## **Eksperyment 5 – BRIN vs B-tree**
+
+```
+CREATE INDEX idx_created_brin
+ON orders USING brin (created_at);
+
+CREATE INDEX idx_created_btree
+ON orders USING btree (created_at);
+```
+
+Porównaj rozmiary obu indeksów i wydajność zapytań zakresowych po dacie.
+
+W celu rzetelnego porównania testuj również indeksy osobno, ponieważ przy jednoczesnym istnieniu obu planner sam wybierze preferowany indeks.
+
+# **15. Test wiedzy – poziom zaawansowany**
+
+Pytanie 12 z 12
+
+Wynik: 12/12
+
+## **Czy indeks (a ASC,b ASC) zapewnia bez dodatkowego sortowania ORDER BY a ASC,b DESC?**
+
+Tak
+
+Nie
+
+Poprawna odpowiedź
+
+Skanowanie wstecz odwraca kierunek obu kolumn, a nie tylko jednej.
+
+Wstecz
+
+Rozpocznij ponownie
+
+# **16. Czego jeszcze musisz się nauczyć, żeby zostać ekspertem?**
+
+Załączony rozdział bardzo dobrze opisuje możliwości indeksów, ale nie wyczerpuje tematu ich wewnętrznej implementacji.
+
+Kolejny etap nauki powinien obejmować:
+
+**Lista tematów do opanowania**
+
+0/10
+
+B-tree internals
+
+Page splits, root pages, leaf pages, high keys, deduplication, fillfactor
+
+Heap storage
+
+Strony 8 KB (domyślnie), tuple headers, line pointers, TID, TOAST
+
+MVCC
+
+xmin, xmax, snapshots, widoczność wersji wierszy
+
+HOT updates
+
+Heap-only tuples, HOT chains, wpływ indeksów na aktualizacje
+
+VACUUM
+
+Dead tuples, index cleanup, autovacuum, visibility map
+
+Index bloat
+
+Fragmentacja, wolne miejsce, REINDEX
+
+Query planner
+
+Cost model, selectivity estimation, extended statistics
+
+GIN internals
+
+Posting lists, posting trees, pending list, fastupdate
+
+BRIN internals
+
+Summarization, lossy scans, minmax-multi
+
+Concurrency
+
+Blokady, WAL, CREATE INDEX CONCURRENTLY, awarie budowania indeksu
+
+# **17. Najważniejsze zasady projektowania indeksów**
+
+| Problem                                        | Rozwiązanie do rozważenia        |
+| ---------------------------------------------- | -------------------------------- |
+| Wyszukiwanie po ID                             | B-tree                           |
+| Wyszukiwanie zakresowe                         | B-tree                           |
+| Ostatnie 10 rekordów                           | B-tree + ORDER BY + LIMIT        |
+| Kilka warunków AND                             | Multicolumn index                |
+| Niezależne warunki AND/OR                      | Bitmap Scan                      |
+| JSONB lub tablice                              | GIN                              |
+| Wyszukiwanie przestrzenne                      | GiST / SP-GiST                   |
+| Ogromna tabela logów                           | BRIN                             |
+| Wyszukiwanie bez uwzględniania wielkości liter | Expression index                 |
+| Mały podzbiór interesujących danych            | Partial index                    |
+| Unikalność warunkowa                           | Partial unique index             |
+| Unikanie dostępu do heap                       | Covering index + Index Only Scan |
+| Wyszukiwanie prefiksów tekstowych              | B-tree + odpowiednia opclass     |
+| Problemy z wyborem indeksu                     | ANALYZE + EXPLAIN ANALYZE        |
+
+**Najważniejsza zmiana sposobu myślenia:** nie projektuj indeksów pod kolumny. Projektuj indeksy pod zapytania.
+
+Ekspert, widząc zapytanie SQL, powinien umieć przewidzieć, jak PostgreSQL będzie nawigował po indeksie, ile jego fragmentów będzie musiał przeczytać, czy odwiedzi heap, czy będzie potrzebował sortowania i jaki koszt utrzymania indeksu poniosą operacje zapisu.
+
+Materiał obejmuje wszystkie 12 sekcji załączonego rozdziału. Rozszerzyłem go o mechanizmy wewnętrzne, przykłady produkcyjne, diagnostykę, interaktywne symulacje oraz ćwiczenia. Przykładowe plany wykonania i wykresy są poglądowe – nie uruchamiałem benchmarków na rzeczywistej instancji PostgreSQL.

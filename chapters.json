@@ -1,0 +1,352 @@
+{
+    "1": {
+        "number": 1,
+        "title": "Getting Started",
+        "url": "https://www.postgresql.org/docs/19/tutorial-start.html"
+    },
+    "2": {
+        "number": 2,
+        "title": "The SQL Language",
+        "url": "https://www.postgresql.org/docs/19/tutorial-sql.html"
+    },
+    "3": {
+        "number": 3,
+        "title": "Advanced Features",
+        "url": "https://www.postgresql.org/docs/19/tutorial-advanced.html"
+    },
+    "4": {
+        "number": 4,
+        "title": "SQL Syntax",
+        "url": "https://www.postgresql.org/docs/19/sql-syntax.html"
+    },
+    "5": {
+        "number": 5,
+        "title": "Data Definition",
+        "url": "https://www.postgresql.org/docs/19/ddl.html"
+    },
+    "6": {
+        "number": 6,
+        "title": "Data Manipulation",
+        "url": "https://www.postgresql.org/docs/19/dml.html"
+    },
+    "7": {
+        "number": 7,
+        "title": "Queries",
+        "url": "https://www.postgresql.org/docs/19/queries.html"
+    },
+    "8": {
+        "number": 8,
+        "title": "Data Types",
+        "url": "https://www.postgresql.org/docs/19/datatype.html"
+    },
+    "9": {
+        "number": 9,
+        "title": "Functions and Operators",
+        "url": "https://www.postgresql.org/docs/19/functions.html"
+    },
+    "10": {
+        "number": 10,
+        "title": "Type Conversion",
+        "url": "https://www.postgresql.org/docs/19/typeconv.html"
+    },
+    "11": {
+        "number": 11,
+        "title": "Indexes",
+        "url": "https://www.postgresql.org/docs/19/indexes.html"
+    },
+    "12": {
+        "number": 12,
+        "title": "Full Text Search",
+        "url": "https://www.postgresql.org/docs/19/textsearch.html"
+    },
+    "13": {
+        "number": 13,
+        "title": "Concurrency Control",
+        "url": "https://www.postgresql.org/docs/19/mvcc.html"
+    },
+    "14": {
+        "number": 14,
+        "title": "Performance Tips",
+        "url": "https://www.postgresql.org/docs/19/performance-tips.html"
+    },
+    "15": {
+        "number": 15,
+        "title": "Parallel Query",
+        "url": "https://www.postgresql.org/docs/19/parallel-query.html"
+    },
+    "16": {
+        "number": 16,
+        "title": "Installation from Binaries",
+        "url": "https://www.postgresql.org/docs/19/install-binaries.html"
+    },
+    "17": {
+        "number": 17,
+        "title": "Installation from Source Code",
+        "url": "https://www.postgresql.org/docs/19/installation.html"
+    },
+    "18": {
+        "number": 18,
+        "title": "Server Setup and Operation",
+        "url": "https://www.postgresql.org/docs/19/runtime.html"
+    },
+    "19": {
+        "number": 19,
+        "title": "Server Configuration",
+        "url": "https://www.postgresql.org/docs/19/runtime-config.html"
+    },
+    "20": {
+        "number": 20,
+        "title": "Client Authentication",
+        "url": "https://www.postgresql.org/docs/19/client-authentication.html"
+    },
+    "21": {
+        "number": 21,
+        "title": "Database Roles",
+        "url": "https://www.postgresql.org/docs/19/user-manag.html"
+    },
+    "22": {
+        "number": 22,
+        "title": "Managing Databases",
+        "url": "https://www.postgresql.org/docs/19/managing-databases.html"
+    },
+    "23": {
+        "number": 23,
+        "title": "Localization",
+        "url": "https://www.postgresql.org/docs/19/charset.html"
+    },
+    "24": {
+        "number": 24,
+        "title": "Routine Database Maintenance Tasks",
+        "url": "https://www.postgresql.org/docs/19/maintenance.html"
+    },
+    "25": {
+        "number": 25,
+        "title": "Backup and Restore",
+        "url": "https://www.postgresql.org/docs/19/backup.html"
+    },
+    "26": {
+        "number": 26,
+        "title": "High Availability, Load Balancing, and Replication",
+        "url": "https://www.postgresql.org/docs/19/high-availability.html"
+    },
+    "27": {
+        "number": 27,
+        "title": "Monitoring Database Activity",
+        "url": "https://www.postgresql.org/docs/19/monitoring.html"
+    },
+    "28": {
+        "number": 28,
+        "title": "Reliability and the Write-Ahead Log",
+        "url": "https://www.postgresql.org/docs/19/wal.html"
+    },
+    "29": {
+        "number": 29,
+        "title": "Logical Replication",
+        "url": "https://www.postgresql.org/docs/19/logical-replication.html"
+    },
+    "30": {
+        "number": 30,
+        "title": "Just-in-Time Compilation ( JIT )",
+        "url": "https://www.postgresql.org/docs/19/jit.html"
+    },
+    "31": {
+        "number": 31,
+        "title": "Regression Tests",
+        "url": "https://www.postgresql.org/docs/19/regress.html"
+    },
+    "32": {
+        "number": 32,
+        "title": "libpq — C Library",
+        "url": "https://www.postgresql.org/docs/19/libpq.html"
+    },
+    "33": {
+        "number": 33,
+        "title": "Large Objects",
+        "url": "https://www.postgresql.org/docs/19/largeobjects.html"
+    },
+    "34": {
+        "number": 34,
+        "title": "ECPG — Embedded SQL in C",
+        "url": "https://www.postgresql.org/docs/19/ecpg.html"
+    },
+    "35": {
+        "number": 35,
+        "title": "The Information Schema",
+        "url": "https://www.postgresql.org/docs/19/information-schema.html"
+    },
+    "36": {
+        "number": 36,
+        "title": "Extending SQL",
+        "url": "https://www.postgresql.org/docs/19/extend.html"
+    },
+    "37": {
+        "number": 37,
+        "title": "Triggers",
+        "url": "https://www.postgresql.org/docs/19/triggers.html"
+    },
+    "38": {
+        "number": 38,
+        "title": "Event Triggers",
+        "url": "https://www.postgresql.org/docs/19/event-triggers.html"
+    },
+    "39": {
+        "number": 39,
+        "title": "The Rule System",
+        "url": "https://www.postgresql.org/docs/19/rules.html"
+    },
+    "40": {
+        "number": 40,
+        "title": "Procedural Languages",
+        "url": "https://www.postgresql.org/docs/19/xplang.html"
+    },
+    "41": {
+        "number": 41,
+        "title": "PL/pgSQL — SQL Procedural Language",
+        "url": "https://www.postgresql.org/docs/19/plpgsql.html"
+    },
+    "42": {
+        "number": 42,
+        "title": "PL/Tcl — Tcl Procedural Language",
+        "url": "https://www.postgresql.org/docs/19/pltcl.html"
+    },
+    "43": {
+        "number": 43,
+        "title": "PL/Perl — Perl Procedural Language",
+        "url": "https://www.postgresql.org/docs/19/plperl.html"
+    },
+    "44": {
+        "number": 44,
+        "title": "PL/Python — Python Procedural Language",
+        "url": "https://www.postgresql.org/docs/19/plpython.html"
+    },
+    "45": {
+        "number": 45,
+        "title": "Server Programming Interface",
+        "url": "https://www.postgresql.org/docs/19/spi.html"
+    },
+    "46": {
+        "number": 46,
+        "title": "Background Worker Processes",
+        "url": "https://www.postgresql.org/docs/19/bgworker.html"
+    },
+    "47": {
+        "number": 47,
+        "title": "Logical Decoding",
+        "url": "https://www.postgresql.org/docs/19/logicaldecoding.html"
+    },
+    "48": {
+        "number": 48,
+        "title": "Replication Progress Tracking",
+        "url": "https://www.postgresql.org/docs/19/replication-origins.html"
+    },
+    "49": {
+        "number": 49,
+        "title": "Archive Modules",
+        "url": "https://www.postgresql.org/docs/19/archive-modules.html"
+    },
+    "50": {
+        "number": 50,
+        "title": "OAuth Validator Modules",
+        "url": "https://www.postgresql.org/docs/19/oauth-validators.html"
+    },
+    "51": {
+        "number": 51,
+        "title": "Overview of PostgreSQL Internals",
+        "url": "https://www.postgresql.org/docs/19/overview.html"
+    },
+    "52": {
+        "number": 52,
+        "title": "System Catalogs",
+        "url": "https://www.postgresql.org/docs/19/catalogs.html"
+    },
+    "53": {
+        "number": 53,
+        "title": "System Views",
+        "url": "https://www.postgresql.org/docs/19/views.html"
+    },
+    "54": {
+        "number": 54,
+        "title": "Frontend/Backend Protocol",
+        "url": "https://www.postgresql.org/docs/19/protocol.html"
+    },
+    "55": {
+        "number": 55,
+        "title": "PostgreSQL Coding Conventions",
+        "url": "https://www.postgresql.org/docs/19/source.html"
+    },
+    "56": {
+        "number": 56,
+        "title": "Native Language Support",
+        "url": "https://www.postgresql.org/docs/19/nls.html"
+    },
+    "57": {
+        "number": 57,
+        "title": "Writing a Procedural Language Handler",
+        "url": "https://www.postgresql.org/docs/19/plhandler.html"
+    },
+    "58": {
+        "number": 58,
+        "title": "Writing a Foreign Data Wrapper",
+        "url": "https://www.postgresql.org/docs/19/fdwhandler.html"
+    },
+    "59": {
+        "number": 59,
+        "title": "Writing a Table Sampling Method",
+        "url": "https://www.postgresql.org/docs/19/tablesample-method.html"
+    },
+    "60": {
+        "number": 60,
+        "title": "Writing a Custom Scan Provider",
+        "url": "https://www.postgresql.org/docs/19/custom-scan.html"
+    },
+    "61": {
+        "number": 61,
+        "title": "Genetic Query Optimizer",
+        "url": "https://www.postgresql.org/docs/19/geqo.html"
+    },
+    "62": {
+        "number": 62,
+        "title": "Table Access Method Interface Definition",
+        "url": "https://www.postgresql.org/docs/19/tableam.html"
+    },
+    "63": {
+        "number": 63,
+        "title": "Index Access Method Interface Definition",
+        "url": "https://www.postgresql.org/docs/19/indexam.html"
+    },
+    "64": {
+        "number": 64,
+        "title": "Write Ahead Logging for Extensions",
+        "url": "https://www.postgresql.org/docs/19/wal-for-extensions.html"
+    },
+    "65": {
+        "number": 65,
+        "title": "Built-in Index Access Methods",
+        "url": "https://www.postgresql.org/docs/19/indextypes.html"
+    },
+    "66": {
+        "number": 66,
+        "title": "Database Physical Storage",
+        "url": "https://www.postgresql.org/docs/19/storage.html"
+    },
+    "67": {
+        "number": 67,
+        "title": "Transaction Processing",
+        "url": "https://www.postgresql.org/docs/19/transactions.html"
+    },
+    "68": {
+        "number": 68,
+        "title": "System Catalog Declarations and Initial Contents",
+        "url": "https://www.postgresql.org/docs/19/bki.html"
+    },
+    "69": {
+        "number": 69,
+        "title": "How the Planner Uses Statistics",
+        "url": "https://www.postgresql.org/docs/19/planner-stats-details.html"
+    },
+    "70": {
+        "number": 70,
+        "title": "Backup Manifest Format",
+        "url": "https://www.postgresql.org/docs/19/backup-manifest-format.html"
+    }
+}
